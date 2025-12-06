@@ -1,12 +1,24 @@
 #!/bin/sh
 set -e
 
-mkdir -p "$HOME/mnt/r2/${BUCKET_NAME}"
+# ParFuse mount point
+MOUNT_PATH="/parfuse/mnt"
+export MOUNT_PATH
 
-R2_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-echo "Mounting bucket ${BUCKET_NAME}..."
-/usr/local/bin/tigrisfs --endpoint "${R2_ENDPOINT}" -f "${BUCKET_NAME}" "$HOME/mnt/r2/${BUCKET_NAME}${PREFIX:+:${PREFIX}}" &
+echo "Starting ParFuse in-memory filesystem..."
+cd /parfuse
+node dist/index.js &
+PARFUSE_PID=$!
+
+# Wait for the mount to be ready
 sleep 3
+
+# Verify mount
+if mountpoint -q "$MOUNT_PATH"; then
+    echo "ParFuse mounted successfully at $MOUNT_PATH"
+else
+    echo "Warning: ParFuse mount not detected, but continuing..."
+fi
 
 echo "Starting server on :8080"
 exec /server
