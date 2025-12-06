@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 
-ARG TIGRISFS_VERSION=v1.2.1
-
-FROM golang:1.24-alpine AS build
+# Stage 1: Build the Go HTTP server
+FROM golang:1.24-alpine AS go-build
 
 WORKDIR /app
 
@@ -13,25 +12,39 @@ COPY container_src/*.go ./
 
 RUN CGO_ENABLED=0 GOOS=linux go build -o /server
 
-FROM alpine:3.20
+# Stage 2: Build ParFuse (TypeScript/Node.js FUSE filesystem)
+FROM node:20-alpine AS parfuse-build
 
-ARG TIGRISFS_VERSION
+WORKDIR /parfuse
 
-RUN apk add --no-cache ca-certificates fuse fuse-dev curl bash
+# Copy ParFuse source
+COPY parfuse/package*.json ./
+COPY parfuse/tsconfig.json ./
+COPY parfuse/src ./src
 
-RUN set -e; \
-    ARCH=$(uname -m); \
-    case "$ARCH" in \
-        x86_64) ARCH="amd64" ;; \
-        aarch64) ARCH="arm64" ;; \
-    esac; \
-    curl -fL "https://github.com/tigrisdata/tigrisfs/releases/download/${TIGRISFS_VERSION}/tigrisfs_${TIGRISFS_VERSION#v}_linux_${ARCH}.tar.gz" | \
-    tar -xzf - -C /usr/local/bin/
+# Install dependencies and build
+RUN npm install && npm run compile
 
-COPY --from=build /server /server
+# Stage 3: Runtime image
+FROM node:20-alpine
 
+# Install FUSE dependencies
+RUN apk add --no-cache ca-certificates fuse fuse-dev bash
+
+# Copy Go server
+COPY --from=go-build /server /server
+
+# Copy ParFuse built files
+COPY --from=parfuse-build /parfuse/dist /parfuse/dist
+COPY --from=parfuse-build /parfuse/node_modules /parfuse/node_modules
+COPY --from=parfuse-build /parfuse/package.json /parfuse/package.json
+
+# Copy startup script
 COPY container_src/startup.sh /startup.sh
 RUN chmod +x /startup.sh
+
+# Create mount directory
+RUN mkdir -p /parfuse/mnt
 
 EXPOSE 8080
 

@@ -4,39 +4,37 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Cloudflare Workers + Containers project that demonstrates FUSE (Filesystem in Userspace) on R2. The project combines a TypeScript Worker (using Hono framework) with a Go-based container application that can mount R2 storage.
+This is a Cloudflare Workers + Containers project that demonstrates FUSE (Filesystem in Userspace) using ParFuse. The project combines a TypeScript Worker (using Hono framework) with a containerized application running ParFuse (an in-memory FUSE filesystem) and a Go HTTP server.
 
 ## Architecture
 
 **Dual Runtime Model:**
 - **Worker (TypeScript)**: Entry point that handles HTTP routing and container orchestration using Hono framework
-- **Container (Go)**: Containerized application that runs inside Cloudflare's container runtime via Durable Objects
+- **Container (Node.js + Go)**: Runs ParFuse (TypeScript/Node.js FUSE filesystem) alongside a Go HTTP server
 
 **Key Components:**
 - `src/index.ts`: Main Worker entry point with Hono routes and `FUSEDemo` class definition
-- `container_src/main.go`: Go HTTP server that runs inside the container
-- `Dockerfile`: Multi-stage build (golang:1.24-alpine -> scratch) for the container image
-- `wrangler.jsonc`: Configuration defining container bindings, Durable Object settings, and AWS credentials
+- `container_src/main.go`: Go HTTP server that reads from the ParFuse mount
+- `container_src/startup.sh`: Starts ParFuse and then the Go server
+- `parfuse/`: ParFuse in-memory filesystem (cloned from github.com/paulrobello/ParFuse)
+- `Dockerfile`: Multi-stage build (Go + Node.js) for the container image
+- `wrangler.jsonc`: Configuration defining container bindings and Durable Object settings
+
+**ParFuse:**
+ParFuse is an in-memory FUSE filesystem written in TypeScript using `fuse-native`. It provides:
+- Full FUSE callback implementation (read, write, mkdir, symlink, etc.)
+- Basic INode and file descriptor tracking
+- Virtual /proc/cmd for issuing commands to the filesystem
+- Mount point at `/parfuse/mnt` inside the container
 
 **Container Pattern:**
 The project uses `@cloudflare/containers` with the `Container` class pattern:
 - `FUSEDemo` class extends `Container<Env>` base class
 - Configures container behavior (port: 8080, sleep timeout: 10m)
-- Passes AWS credentials and bucket configuration to the containerized Go app via `envVars`
 - Note: Unlike the template, this implementation does not define custom lifecycle hooks
 
-**Environment Variables Flow:**
-AWS credentials flow from `wrangler.jsonc` → Worker `Env` → Container `envVars` → Go process:
-```typescript
-envVars = {
-  AWS_ACCESS_KEY_ID: this.env.AWS_ACCESS_KEY_ID,
-  AWS_SECRET_ACCESS_KEY: this.env.AWS_SECRET_ACCESS_KEY,
-  BUCKET_NAME: this.env.BUCKET_NAME,
-}
-```
-
 **Current Routes:**
-- `/singleton` - Get a single container instance (uses `getContainer`)
+- `/` - Lists files from the ParFuse mount point
 
 ## Common Commands
 
@@ -68,12 +66,12 @@ npm run cf-typegen   # Generate worker-configuration.d.ts types via wrangler typ
 **Environment Variables (wrangler.jsonc):**
 ```jsonc
 "vars": {
-  "AWS_ACCESS_KEY_ID": "...",
-  "AWS_SECRET_ACCESS_KEY": "...",
-  "BUCKET_NAME": "bin"
+  "R2_BUCKET_NAME": "bin",
+  "R2_BUCKET_PREFIX": "",
+  "R2_ACCOUNT_ID": "..."
 }
 ```
-Note: Credentials are currently hardcoded in `wrangler.jsonc`. For production, use Wrangler secrets (`wrangler secret put <NAME>`).
+Note: AWS credentials should be configured via Wrangler secrets for R2 access (`wrangler secret put AWS_ACCESS_KEY_ID`). Currently ParFuse runs as an in-memory filesystem without R2 backend.
 
 **Compatibility:**
 - Date: `2025-10-08`

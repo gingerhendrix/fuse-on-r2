@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -27,19 +26,11 @@ type FileListResponse struct {
 }
 
 func listFilesHandler(w http.ResponseWriter, r *http.Request) {
-	bucketName := os.Getenv("BUCKET_NAME")
-	if bucketName == "" {
-		http.Error(w, "BUCKET_NAME environment variable not set", http.StatusInternalServerError)
-		return
+	// Get mount path from environment (set by startup.sh)
+	mountPath := os.Getenv("MOUNT_PATH")
+	if mountPath == "" {
+		mountPath = "/parfuse/mnt" // Default ParFuse mount point
 	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get home directory: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	mountPath := filepath.Join(home, "mnt", "r2", bucketName)
 
 	entries, err := os.ReadDir(mountPath)
 	if err != nil {
@@ -67,7 +58,7 @@ func listFilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := FileListResponse{
-		BucketName: bucketName,
+		BucketName: "parfuse", // In-memory filesystem
 		MountPath:  mountPath,
 		Files:      files,
 		Total:      len(entries),
